@@ -426,13 +426,19 @@ impl Stream {
         let (input, input_length) = (command.input, command.input_length);
         let (output, output_length) = (command.output, command.output_length);
         (result.input, result.input_length, result.output) = (input, input_length, output);
-        if input.is_null() || output.is_null() {
+        if output.is_null() || (input_length > 0 && input.is_null()) {
             result.error = E_INVALIDARG;
             return;
         }
-        // SAFETY: the title's input in its connection memory.
+        // An empty drain or Flush hands out only what is already buffered: no
+        // decode of an empty packet (which made the Opus decoder invent up to
+        // 120 ms of filler audio). Port of larpcity/larp #2036 (AntoanBG3).
+        let frames: Vec<f32> = if input_length == 0 {
+            Vec::new()
+        } else {
+        // SAFETY: non-null `input` in the title's connection memory with `input_length > 0`.
         let bytes = unsafe { std::slice::from_raw_parts(input, input_length as usize) };
-        let frames: Vec<f32> = match &mut self.decoder {
+        match &mut self.decoder {
             Some(decoder) => {
                 let mut pcm = vec![0f32; MAX_FRAMES * channels];
                 let Ok(decoded) = decoder.decode(bytes, MAX_FRAMES, &mut pcm) else {
@@ -452,6 +458,7 @@ impl Stream {
                     samples[..count * channels].to_vec()
                 }
             }
+        }
         };
         let unconverted_before = converter.input.len() / channels;
         converter.input.extend_from_slice(&frames);
