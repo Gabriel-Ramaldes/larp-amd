@@ -7,7 +7,7 @@ This is a fork of [iceboerg00/larp-amd](https://github.com/iceboerg00/larp-amd),
 - 32 GB of RAM
 - QHD screen
 
-Branch `amd-451-big` = larp-amd **4.5.1** (`52b2746`) + the four commits below.
+Branch `amd-451-big` = larp-amd **4.5.1** (`52b2746`) + the commits below. The larpcity v1.2.4 picks touch no shader code, so they do not rebuild the shader cache.
 
 **This repository contains no game files, code or assets.** You need your own copy of the game. Everything here is GPL-3.0-or-later, like upstream.
 
@@ -19,6 +19,11 @@ Branch `amd-451-big` = larp-amd **4.5.1** (`52b2746`) + the four commits below.
 | `245f9c2` | DirectStorage: each worker reads through its own file handle, so archive reads no longer queue behind one synchronous handle | larp-amd PR #134 by **SleepyYui** |
 | `9807e7a` | Build fix: drops a stray release-build use of `raw` that #106 brings onto 4.5.1 | this fork |
 | `fd97d56` | **amdxc64 crash on RX 9000 at the first shader build** (`amdxc64.dll+0x861b9f`, null read at 0x8). The DXIL optimiser no longer merges the non-uniform heap index of a buffer-size query with the equal uniform index of the loads' handle. | port of [larpcity/larp](https://github.com/larpcity/larp) PR #1723 by **snakeed** |
+| `d393492` | A stale `.tmp-*` file left by a crashed run no longer blocks the pipeline cache: it retries with a fresh name | larpcity/larp #2161 by **amazedturnip** |
+| `dab970e` | The title window's procedure is kept inside the process instead of a Win32 window property, so a full global atom table no longer hangs the game at frame 1 | larpcity/larp #2322 by **eaglescoutmaster** |
+| `7e30efc` | An empty Opus drain or Flush hands out only buffered audio (no up-to-120 ms filler) | port of larpcity/larp #2036 by **AntoanBG3** |
+| `d904f4b` | DirectStorage lanes keep their pending-command list memory between submissions | larpcity/larp #1984 by **suicidal** (benchmark left out) |
+| `b8cbc51`…`720254e` | Lock-free drive lookup for ordinary host paths, and verbatim/UNC path fixes | larpcity/larp #1952 by **RussianSanta12**, original work by **SteamEngineAmur** |
 
 Without `fd97d56`, plain 4.5.1 crashed on our RX 9070 XT about 2 minutes into the first start. With it, we got a 3 h 25 min session without a crash.
 
@@ -116,6 +121,7 @@ This build stands entirely on other people's work. Thank you to:
 - **iceboerg00** and the larp-amd contributors, for the AMD line this fork is built on.
 - **tyr0nsur** and the [Darner](https://github.com/tyr0nsur/Darner) contributors, including **DexNom** (`size_view_handle` fix), for DualSense HID, prompts and the first amdxc64 fixes.
 - **snakeed**, for the RX 9000 amdxc64 fix (#1723).
+- **amazedturnip**, **eaglescoutmaster**, **AntoanBG3**, **suicidal**, **RussianSanta12** and **SteamEngineAmur**, for the larpcity v1.2.4 fixes picked here.
 - **hereweareagain12345-afk** (#106) and **SleepyYui** (#134), for the performance PRs merged here.
 - **Gimzzy**, for the audio gain and 16-bit interpolation research, and the **Whiplash** researchers.
 - **Belobug** and **Slaktarn700**, for the forks where much of the CPU/GPU investigation above was done.
