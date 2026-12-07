@@ -66,6 +66,8 @@ pub(crate) struct Pending {
     base: Option<Arc<Pending>>,
     /// Queued in the first lane and not finished ([`FIRST_WAITING`]).
     first: AtomicBool,
+    /// A draw in play skipped waiting for it once ([`should_skip_wait_in_play`]).
+    dropped_once: AtomicBool,
     /// The worker making it at the lowest priority, its index + 1 (the
     /// rest after a `drawn` hold); 0 otherwise ([`raise_maker`]).
     maker: AtomicUsize,
@@ -92,6 +94,7 @@ impl Pending {
             dropped: Mutex::new(None),
             base: None,
             first: AtomicBool::new(false),
+            dropped_once: AtomicBool::new(false),
             maker: AtomicUsize::new(0),
         }
     }
@@ -122,6 +125,7 @@ impl Pending {
             dropped: Mutex::new(None),
             base: Some(base.clone()),
             first: AtomicBool::new(false),
+            dropped_once: AtomicBool::new(false),
             maker: AtomicUsize::new(0),
         }
     }
@@ -598,7 +602,23 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
         {
             wait_budgeted(p, frame, budget);
         } else if waits_for_all() {
-            wait_for(p, frame);
+            // #2673 (via larp-refined): compute and skin-bake pipelines
+            // (`lasting()`) and the world's load keep waiting; once in play
+            // (render phases built and 120 frames of >= 500 draws), a
+            // graphics pipeline's first miss skips its draws for a frame
+            // while the workers make it, instead of a stall of up to seconds.
+            // `LARP_ASYNC_PIPELINES=1` skips again on later misses; `=0`
+            // turns it off.
+            if should_skip_wait_in_play(
+                p.lasting(),
+                world_loaded(),
+                p.dropped_once.load(Ordering::Relaxed),
+                async_pipelines_mode(),
+            ) {
+                p.dropped_once.store(true, Ordering::Relaxed);
+            } else {
+                wait_for(p, frame);
+            }
         } else {
             wait(p, frame);
             if p.made.get().is_none() && p.lasting() && p.asked.load(Ordering::Relaxed) == frame {
@@ -607,6 +627,94 @@ pub(crate) fn ready(p: &Arc<Pending>) -> Option<&HostPipeline> {
         }
     }
     p.made.get()?.as_ref()
+}
+
+/// The title's render phases are built ([`wait_until_all_made`]).
+static PHASES_DONE: AtomicBool = AtomicBool::new(false);
+
+/// Frames of play (>= 500 draws) since the world loaded; three windows
+/// in a row under that (a menu, a loading screen) start it over.
+static GAMEPLAY_FRAMES: AtomicU64 = AtomicU64::new(0);
+static NON_GAMEPLAY_WINDOWS: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn note_gameplay_frames(frames: u64) {
+    NON_GAMEPLAY_WINDOWS.store(0, Ordering::Relaxed);
+    GAMEPLAY_FRAMES.fetch_add(frames, Ordering::Relaxed);
+}
+
+pub(crate) fn note_non_gameplay_window() {
+    if NON_GAMEPLAY_WINDOWS.fetch_add(1, Ordering::Relaxed) + 1 >= 3 {
+        GAMEPLAY_FRAMES.store(0, Ordering::Relaxed);
+    }
+}
+
+fn world_loaded() -> bool {
+    PHASES_DONE.load(Ordering::Relaxed) && GAMEPLAY_FRAMES.load(Ordering::Relaxed) >= 120
+}
+
+/// `LARP_ASYNC_PIPELINES`: unset, first miss only (`Some(false)`); `1`,
+/// every miss (`Some(true)`); `0`, never (`None`).
+fn async_pipelines_mode() -> Option<bool> {
+    static MODE: OnceLock<Option<bool>> = OnceLock::new();
+    *MODE.get_or_init(|| {
+        let raw = std::env::var("LARP_ASYNC_PIPELINES").ok();
+        let mode = match raw.as_deref().map(|v| v.trim().to_ascii_lowercase()) {
+            Some(v) if matches!(v.as_str(), "1" | "true" | "yes" | "on") => Some(true),
+            Some(v) if matches!(v.as_str(), "0" | "false" | "no" | "off") => None,
+            _ => Some(false),
+        };
+        tracing::info!(?mode, "pipelines: in play, a graphics pipeline's miss skips its draws while made (LARP_ASYNC_PIPELINES)");
+        mode
+    })
+}
+
+fn should_skip_wait_in_play(lasting: bool, loaded: bool, dropped_once: bool, mode: Option<bool>) -> bool {
+    let Some(repeat) = mode else { return false };
+    !lasting && loaded && (repeat || !dropped_once)
+}
+
+#[cfg(test)]
+mod world_load_tests {
+    use super::{
+        GAMEPLAY_FRAMES, NON_GAMEPLAY_WINDOWS, PHASES_DONE, note_gameplay_frames, note_non_gameplay_window,
+        should_skip_wait_in_play, world_loaded,
+    };
+    use std::sync::atomic::Ordering;
+
+    #[test]
+    fn world_loaded_resets_across_menu_and_world_reload() {
+        let prev = (
+            GAMEPLAY_FRAMES.swap(0, Ordering::Relaxed),
+            NON_GAMEPLAY_WINDOWS.swap(0, Ordering::Relaxed),
+            PHASES_DONE.swap(false, Ordering::Relaxed),
+        );
+        note_gameplay_frames(150);
+        assert!(!world_loaded());
+        PHASES_DONE.store(true, Ordering::Relaxed);
+        assert!(world_loaded());
+        note_non_gameplay_window();
+        note_non_gameplay_window();
+        assert!(world_loaded());
+        note_non_gameplay_window();
+        assert!(!world_loaded());
+        note_gameplay_frames(60);
+        assert!(!world_loaded());
+        note_gameplay_frames(60);
+        assert!(world_loaded());
+        GAMEPLAY_FRAMES.store(prev.0, Ordering::Relaxed);
+        NON_GAMEPLAY_WINDOWS.store(prev.1, Ordering::Relaxed);
+        PHASES_DONE.store(prev.2, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn pending_non_lasting_pipeline_bounds_drops_unless_opted_in() {
+        assert!(!should_skip_wait_in_play(false, false, false, Some(false)));
+        assert!(!should_skip_wait_in_play(true, true, false, Some(true)));
+        assert!(should_skip_wait_in_play(false, true, false, Some(false)));
+        assert!(!should_skip_wait_in_play(false, true, true, Some(false)));
+        assert!(should_skip_wait_in_play(false, true, true, Some(true)));
+        assert!(!should_skip_wait_in_play(false, true, false, None));
+    }
 }
 
 fn parse_wait_budget(raw: Option<&str>) -> Option<Duration> {
@@ -1284,6 +1392,7 @@ pub fn wait_until_all_made() {
     let counted = if drawn { &FIRST_WAITING } else { &WAITING };
     let waiting = counted.load(Ordering::Relaxed);
     feeder();
+    PHASES_DONE.store(true, Ordering::Relaxed);
     AT_PHASES.store(true, Ordering::Relaxed);
     while counted.load(Ordering::Relaxed) > 0 {
         std::thread::sleep(Duration::from_millis(50));
