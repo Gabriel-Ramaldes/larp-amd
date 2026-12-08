@@ -85,6 +85,11 @@ impl Cache {
         let published = written.and_then(|()| std::fs::rename(&tmp, &path));
         if published.is_err() {
             let _ = std::fs::remove_file(&tmp);
+            // A concurrent process may have published the same key while we
+            // converted. If the destination now exists, treat it as a hit (larpcity/larp #2219).
+            if path.is_file() {
+                return Ok(path);
+            }
         }
         published?;
         Ok(path)
