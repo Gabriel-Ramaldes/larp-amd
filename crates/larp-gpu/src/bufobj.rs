@@ -300,6 +300,22 @@ pub(crate) fn registered_over(start: usize, len: usize) {
     }
 }
 
+/// Runs `f` with this thread's reused key list for range removals and
+/// replacements, so they make no allocation once it has grown (idea of
+/// larpcity/larp #2338, which keeps it in its objects table).
+fn with_meeting_scratch<R>(f: impl FnOnce(&mut Vec<usize>) -> R) -> R {
+    thread_local! {
+        static SCRATCH: std::cell::RefCell<Vec<usize>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    SCRATCH.with(|cell| match cell.try_borrow_mut() {
+        Ok(mut over) => {
+            over.clear();
+            f(&mut over)
+        }
+        Err(_) => f(&mut Vec::new()),
+    })
+}
+
 /// The objects of `map` sharing a byte with `[at, end)`.
 fn meeting(map: &BTreeMap<usize, Arc<Object>>, at: usize, end: usize) -> impl Iterator<Item = &Arc<Object>> {
     map.range(..end).rev().take_while(move |(_, o)| o.start + o.len > at).map(|(_, o)| o)
@@ -336,11 +352,14 @@ pub(crate) fn left_out(why: Out) {
 pub(crate) fn created(object: &Arc<Object>) -> Vec<Arc<Object>> {
     let stale: Vec<Arc<Object>> = {
         let mut map = objects_mut();
-        let over: Vec<usize> = meeting(&map, object.start, object.start + object.len)
-            .filter(|o| !Arc::ptr_eq(o, object))
-            .map(|o| o.start)
-            .collect();
-        let stale: Vec<Arc<Object>> = over.into_iter().filter_map(|s| map.remove(&s)).collect();
+        let stale: Vec<Arc<Object>> = with_meeting_scratch(|over| {
+            over.extend(
+                meeting(&map, object.start, object.start + object.len)
+                    .filter(|o| !Arc::ptr_eq(o, object))
+                    .map(|o| o.start),
+            );
+            over.drain(..).filter_map(|s| map.remove(&s)).collect()
+        });
         map.insert(object.start, object.clone());
         ANY.store(true, Relaxed);
         stale
@@ -365,8 +384,10 @@ pub(crate) fn allocated_over(start: usize, len: usize) -> Vec<Arc<Object>> {
         return Vec::new();
     }
     let mut map = objects_mut();
-    let over: Vec<usize> = meeting(&map, start, start + len).map(|o| o.start).collect();
-    let stale: Vec<Arc<Object>> = over.into_iter().filter_map(|s| map.remove(&s)).collect();
+    let stale: Vec<Arc<Object>> = with_meeting_scratch(|over| {
+        over.extend(meeting(&map, start, start + len).map(|o| o.start));
+        over.drain(..).filter_map(|s| map.remove(&s)).collect()
+    });
     add(STALE, stale.len() as u64);
     stale
 }
