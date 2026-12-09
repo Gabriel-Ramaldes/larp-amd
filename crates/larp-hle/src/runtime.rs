@@ -194,19 +194,45 @@ pub fn use_console_timers() {
         PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, PROCESS_POWER_THROTTLING_STATE,
         ProcessPowerThrottling, SetProcessInformation,
     };
+    // From bandaid (dasidk/bandaid): `LARP_QOS=high` also opts the process
+    // out of the system's throttling of its execution speed, which tags it
+    // High quality of service whatever its window's state (a covered or
+    // minimized window is Low, and Windows may park it on slow cores).
+    let qos = match std::env::var("LARP_QOS").as_deref().map(str::trim) {
+        Ok("high") => true,
+        Ok("" | "0") | Err(_) => false,
+        Ok(other) => {
+            tracing::warn!("LARP_QOS={other}: not known (high); the process's quality of service is left to the system");
+            false
+        }
+    };
     let keep = PROCESS_POWER_THROTTLING_STATE {
         Version: PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-        ControlMask: PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+        ControlMask: PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION
+            | if qos { windows_sys::Win32::System::Threading::PROCESS_POWER_THROTTLING_EXECUTION_SPEED } else { 0 },
         StateMask: 0,
     };
     // SAFETY: plain process settings; `keep` outlives the call.
-    unsafe {
-        SetProcessInformation(
+    let set = unsafe {
+        let set = SetProcessInformation(
             GetCurrentProcess(),
             ProcessPowerThrottling,
             (&raw const keep).cast(),
             size_of_val(&keep) as u32,
         );
         timeBeginPeriod(1);
+        set
+    };
+    if qos {
+        tracing::info!(ok = set != 0, "process quality of service: High asked (LARP_QOS=high)");
+    }
+    // From bandaid: `LARP_NO_BOOST=1` turns the system's dynamic priority
+    // boosts of woken threads off for the process, so a freshly woken title
+    // worker no longer takes the core of the thread that feeds the frame
+    // (15-25 ms a frame lost so in bandaid's traces).
+    if std::env::var("LARP_NO_BOOST").is_ok_and(|v| v.trim() == "1") {
+        // SAFETY: this process's pseudo handle.
+        let ok = unsafe { windows_sys::Win32::System::Threading::SetProcessPriorityBoost(GetCurrentProcess(), 1) } != 0;
+        tracing::info!(ok, "the system's dynamic priority boosts are off for the process (LARP_NO_BOOST=1)");
     }
 }

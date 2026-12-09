@@ -1930,6 +1930,23 @@ fn create() -> windows::core::Result<Host> {
         }
         // The high-performance adapter with enhanced barriers (#852).
         let device = create_host_device()?;
+        // From bandaid (dasidk/bandaid, after darner's DARNER_D3D12_BACKGROUND):
+        // `LARP_D3D12_BACKGROUND=0` switches the runtime's background work off
+        // (the "D3D Background Thread"s recompiling shaders for minutes after
+        // pipelines were made or loaded, 30-150 ms of processor a frame in
+        // bandaid's traces). Off by default: whether the card is slower with
+        // the shaders it then keeps is not known.
+        if std::env::var_os("LARP_D3D12_BACKGROUND").is_some_and(|v| v == "0")
+            && let Ok(device6) = device.cast::<ID3D12Device6>()
+        {
+            let set = device6.SetBackgroundProcessingMode(
+                D3D12_BACKGROUND_PROCESSING_MODE_DISABLE_BACKGROUND_WORK,
+                D3D12_MEASUREMENTS_ACTION_KEEP_ALL,
+                None,
+                None,
+            );
+            tracing::info!(ok = set.is_ok(), "the host's background shader work is switched off (LARP_D3D12_BACKGROUND=0)");
+        }
         #[cfg(feature = "aftermath")]
         crate::aftermath::initialize(&device);
         // The runtime's background work (the driver compiling shaders again
