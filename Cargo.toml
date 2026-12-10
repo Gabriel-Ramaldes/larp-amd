@@ -10,6 +10,8 @@ license = "GPL-3.0-or-later"
 publish = false
 
 [workspace.dependencies]
+# The `larp` binary's global allocator (MIT; Microsoft's mimalloc).
+mimalloc = { version = "0.1.52", default-features = false }
 # Internal crates
 larp-core = { path = "crates/larp-core" }
 larp-pe = { path = "crates/larp-pe" }
@@ -68,7 +70,8 @@ opt-level = 2
 debug = "line-tables-only"
 # Across crates: every title call enters `larp-hle` and crosses into
 # `larp-gpu`, and without this nothing is inlined over that line.
-lto = "thin"
+lto = "fat"
+codegen-units = 1
 
 # The development build: release code generation plus the `diagnostics`
 # feature (`cargo build --profile diag -p larp --features diagnostics`),

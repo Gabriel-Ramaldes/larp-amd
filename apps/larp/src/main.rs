@@ -27,6 +27,16 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
 
+/// The process's allocator: mimalloc (from larp-refined). Its per-thread
+/// heaps keep the translation workers and recording threads from queueing on
+/// the system heap's locks. Only Rust's global allocator goes to it: the
+/// title's CRT `malloc`, `XMemVirtualAlloc`, the graphics runtime and the
+/// driver keep their own heaps. Diagnostics builds keep `larp_gpu`'s counting
+/// allocator over the system heap.
+#[cfg(not(feature = "diagnostics"))]
+#[global_allocator]
+static HEAP: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 #[derive(Parser)]
 #[command(
     name = "larp",
