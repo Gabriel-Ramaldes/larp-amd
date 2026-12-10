@@ -97,6 +97,13 @@ pub(crate) fn touches(from: usize, to: usize) -> bool {
     from < to && from < SPAN[1].load(Relaxed) && to > SPAN[0].load(Relaxed)
 }
 
+/// Whether a final range shares a byte with `[from, to)` exactly (`touches`
+/// only reads the span every final has ever covered).
+#[cfg(test)]
+pub(crate) fn holds(from: usize, to: usize) -> bool {
+    !overlapping(&finals(), from, to).is_empty()
+}
+
 /// The final ranges sharing a byte with `[from, to)`, in address order.
 fn overlapping(map: &BTreeMap<usize, Arc<Final>>, from: usize, to: usize) -> Vec<Arc<Final>> {
     // Ranges do not overlap, so their ends rise with their starts.
