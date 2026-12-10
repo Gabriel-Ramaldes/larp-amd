@@ -1,3 +1,173 @@
+# larp-amd · RX 9070 XT / Zen 2 build
+
+This is a fork of [iceboerg00/larp-amd](https://github.com/iceboerg00/larp-amd), the AMD line of the community `larp` compatibility layer. It is built and tested on one PC:
+
+- Radeon RX 9070 XT (RDNA 4)
+- Ryzen 7 3700X (Zen 2, 8 cores)
+- 32 GB of DDR4-3200
+- QHD screen
+
+Branch `amd-461-big` = larp-amd **4.6.1** (tag `amd-4.6.1`) + the commits below. The older 4.5.1 build is on branch `amd-451-big`.
+
+**This repository contains no game files, code or assets.** You need your own copy of the game. Everything here is GPL-3.0-or-later, like upstream.
+
+## What this fork adds on top of larp-amd 4.6.1
+
+### Carried over from the 4.5.1 build (`amd-451-big`)
+
+| Commit | What | Origin |
+|---|---|---|
+| `e791754` | Allocator pools by size, incremental descriptor-table sweep, VRAM placement headroom (long-session slowdown) | larp-amd PR #106 by **hereweareagain12345-afk** |
+| `2f8ae93` | DirectStorage: each worker reads through its own file handle | larp-amd PR #134 by **SleepyYui** |
+| `d8b9f3a` | **amdxc64 crash on RX 9000 at the first shader build** (`amdxc64.dll+0x861b9f`): the DXIL optimiser keeps a size query's non-uniform heap index apart | port of larpcity/larp #1723 by **snakeed** |
+| `804096a`, `57df581`, `ecccf04`, `fd2ec74`, `3745d11`…`c7aeac0` | larpcity v1.2.4 picks: stale `.tmp` pipeline-cache file, frame-1 hang with a full atom table, no filler audio on an empty Opus drain, DirectStorage command-list memory, lock-free path lookups | **amazedturnip**, **eaglescoutmaster**, **AntoanBG3**, **suicidal**, **RussianSanta12** / **SteamEngineAmur**, **Altroo** |
+
+### larpcity/larp fixes (December 2026)
+
+| Commit | What | Origin |
+|---|---|---|
+| `efadaa1` | Readbacks: seqlock ordering and stale-hash race | #1774 by **Antoan Peychev** |
+| `e74a5b6` | Quiet title watchdog stopped before image unload | #2248 by **vanya890** |
+| `20f4de5`, `4953ed7`, `4edc360` | Fewer redundant state calls, copy-back dedup without scratch, untouched empty lists not submitted | #1557, #1230 by **Logan**; #2226 by **vanya890** |
+| `ada2bd6`, `210aacd`, `14860cc` | Empty buffer views, concurrent pipeline-cache publisher, queue waits keep their fence | #2493 **BeegSchmooze**, #2219 **turnip**, #3033 **egemego** |
+| `5acb19e` | World LOD scale held at what `lod_scale` asks | #1937 by **deebsy** |
+| `10813c1`, `20d1a15` | Alias pool size, overflowing `fread` delegated to the CRT | #4585 **gamingwithhomie**, #4945 **Saurabh Bhoir** |
+| `07f29ad`, `985f108`, `4d7deae`, `bde5435` | Shadow retirement outside the buffer lock, write locks kept on read unlocks, unaligned stream bytecode, `Shifts` keeps its buffer alive | #5470, #5466, #5473, #5488 by **yaro** |
+| `139cb17` | DirectStorage stops storing decoded results before the drive fills | #5356 by **Jeff Mitchell** |
+| `cfb2af4` | Rectangle fourth vertex rounded to f16 ties-to-even | #5323 by **Avttok** |
+| `6710cc2` | AMD root signatures: constants first, unused stages denied (ported by hand) | #5401 |
+| `6e23a76` | Saves: a torn or broken newer version no longer displaces the last complete save | port of #5264 |
+| `35bb760`, `1b5a83d` | DirectStorage queued reads hold their file; async completions keep queue and callback alive | ports of #5461, #5490 |
+| `d86736d` | Ray tracing: `PERFORM_UPDATE` validated, barriers between overlapping builds | #5464 by **gsucristo** |
+
+### From [larp-refined](https://github.com/notpyrodonkey/larp-refined) (ports by **R**)
+
+| Commit | What |
+|---|---|
+| `84612f0` | Build: fat LTO, one codegen unit, `x86-64-v3` (needs AVX2), mimalloc |
+| `8f0da53` | BCPack texture decompression with AVX2 (upstream #1881). The DirectStorage decoded-texture store is rebuilt once. |
+| `3ef873e` | In play, a graphics pipeline still being made skips its draws for one frame instead of stalling the game (upstream #2673, adapted). `LARP_ASYNC_PIPELINES=0` restores the old wait. |
+| `dc3afdd` | `LARP_DEFER_LISTS=1`: command-list translation off the title's thread (upstream #2837). **Off by default and not tested here.** |
+
+### This fork
+
+| Commit | What |
+|---|---|
+| `beea6ac`, `c68c276`, `6fe516a` | Table lists built whole when the one before is short; typed buffer formats checked against D3D12; one compile per new shader |
+| `f282d7a`, `ae0c52d` | Opt-in process switches from bandaid (`LARP_QOS=high`, `LARP_NO_BOOST=1`, `LARP_D3D12_BACKGROUND=0`) and `LARP_INFLATE=libdeflate` |
+| `5a48e2b`, `b71764a` | Pipeline-cache writes synced (an empty entry is a miss); retired staged descriptors cleared before their slots return |
+
+**Needs a CPU with AVX2** (Intel Haswell / AMD Zen or newer).
+
+## Recommended settings for RX 9070 XT (environment, no rebuild)
+
+```bat
+set "LARP_HEAP_FIRST_LANE=1"      rem green water / green light tiles fix (see below)
+set "LARP_PIPELINE_WAIT_MS=8"     rem caps per-frame pipeline waits
+set "LARP_SUBRENDER_WORKERS=5"    rem the title's own recording-thread setup
+set "LARP_DSP_GAIN=0.5"           rem keeps reverb (TVs, phone calls) without crackle
+set "LARP_DS_TRIGGERS=1"          rem DualSense adaptive triggers ...
+set "LARP_SDL_PATH=%~dp0no-sdl"   rem ... point SDL at an EMPTY folder so the HID path is used
+set "LARP_QOS=high"               rem bandaid process switches
+set "LARP_NO_BOOST=1"
+set "LARP_D3D12_BACKGROUND=0"
+set "LARP_INFLATE=libdeflate"
+set "LARP_D3D12_DRED=1"           rem crash breadcrumbs
+```
+
+## What we found (investigation notes)
+
+### Green water and green light tiles (RX 9070 XT)
+
+- **Symptom:** bright green rectangular tiles on water around boats, and a green glow from sunlit windows.
+- **What did not fix it:**
+  - the 16-bit interpolation fix (`v_interp_p2_f16` writing the op_sel high half, as in Gimzzy 2.0 / Whiplash 2.0);
+  - wave32 translation.
+- **Fix:** heap first-lane applied to **pixel programs only** (larp-amd 5d7f95f), switched on with `LARP_HEAP_FIRST_LANE=1`. 4.5.1 turns it on by default only on RDNA 2, so RDNA 4 needs the variable. Lead from larp-amd issue #112, confirmed in play here.
+
+### Audio crackle
+
+- The crackle comes from the CPU convolution reverb's output level.
+- larp-amd scales it by `2/2048 × LARP_DSP_GAIN`. `LARP_DSP_GAIN=0.5` matches Gimzzy's lowered gain.
+- It removes the crackle and keeps TV and phone-call audio, which `LARP_DSP_CONVOLVE=0` silences.
+- What sounded like audio glitches in cutscenes turned out to be frame drops.
+
+### DualSense adaptive triggers
+
+- Button prompts switched to PlayStation, but the triggers had no resistance.
+- **Cause:** when `SDL3.dll` loads, input goes through the SDL path, and that path forwards rumble only. The title's trigger effects are sent only on the native HID path, and only with `LARP_DS_TRIGGERS=1`.
+- **Fix:** pointing `LARP_SDL_PATH` at an empty folder forces the HID path. Resistance confirmed in play.
+
+### amdxc64 crashes (AMD shader compiler)
+
+AMD's DXIL compiler dies at the same offset for several distinct reasons, and fork authors who test on NVIDIA never see it. We found these patterns by delta-debugging shaders offline with `larp translate --pipelines` over saved shaders:
+
+| Pattern | What crashes the compiler | Fix |
+|---|---|---|
+| A | a `getDimensions` result reused in a block below the one that read it | Darner/DexNom: `size_view_handle` gives the size query its own handle |
+| B | two `createHandleFromHeap` of one heap slot, annotated differently, sharing one index value | snakeed, #1723 (`fd97d56`) |
+| C | BVH-skinning tree-anim shaders | larp-amd leaves them out on AMD |
+
+### Performance: where the frame goes (CPU and GPU)
+
+We measured on earlier VIctory-lineage bases (Belobug, RDNA) and then on larp-amd. On a Zen 2 + RX 9070 XT these ports were **CPU-bound**.
+
+**On the older bases:**
+
+- **GPU share.** With per-command GPU timestamps (DRED + GPU timing), the GPU took about 71 ms of a 220–260 ms frame, about 30%.
+- **Serial submission.** Each submission drained the previous one, so CPU preparation and GPU work barely overlapped. About a third of the submitting thread's samples were fence waits.
+- **Copy-back.** The CPU reads GPU-written memory back by comparing about 515 MB per frame of mostly 64 KiB tiles, and 89–91% of them are identical. A single lock made it effectively one thread. Splitting the compare across 3 threads gave 1.3× (13→17 GB/s), but it is memory-bandwidth bound on DDR4. Checked in play: 5 M tiles, 0 disagreements.
+- **Refresh copies.** About 600 MB per frame were copied CPU-side, and about 83% changed nothing:
+  - Edge pages, deliberately left stale, were recopied on every call. Fixing that cut copies from 33.7 to 27.8 ms.
+  - A "GPU wrote it" stamp covered the whole declared range instead of the pages actually written (about 190 MB/frame echo).
+- **Watch-lock contention.** Real, but not on the critical path: bitmaps cut watch time 15–20% with no frame gain.
+- **Translator facts** (26,503 programs):
+  - no program uses scratch, so no alloca reaches the driver;
+  - wave64 is not split on RDNA 4;
+  - dynamic constant-buffer loads emit one load plus 3 selects per dword, a vectorising candidate.
+
+**On larp-amd (this fork's base):**
+
+- The CPU preparation per frame fell to 5–13 ms, against about 50 ms on the old bases.
+- The remaining long hitches were pipelines re-created on the title's threads. `LARP_PIPELINE_WAIT_MS=8` and 4.5.1's keep-drawn pipeline cache handle them.
+
+### Play results on the test PC (4.6.1 builds)
+
+Free play, so the scenes differ between runs. "Equal draws" compares only the 5-second windows with 4,000–6,000 draws per frame. All runs below are on DDR4-3200 (earlier runs on other memory settings are not comparable).
+
+| Run | Build | Length | Mean fps | fps at 4–6k draws | CPU prep at 4–6k | Windows with a frame > 0.5 s | Worst frame |
+|---|---|---|---|---|---|---|---|
+| 16 | 4.6.1 + fork fixes (`84335a2`) | 51 min | 22.2 | 23.3 | 6.0 ms | 4 | 3.4 s (world load) |
+| 17 | + larpcity December fixes, build profile (`84612f0`) | 52 min | 28.5 | 27.8 | 5.1 ms | 4 | 3.1 s (world load) |
+| 18 | + save, DirectStorage, async, RT fixes (`d86736d`) | 55 min | 25.9 | 28.1 | 7.6 ms | 2 | 3.1 s (world load) |
+| **19** | **+ larp-refined picks (`dc3afdd`, this release)** | **2 h 10 min** | **31.3** | **28.7** | **5.1 ms** | **none** | **0.47 s** |
+
+No run had a crash, device loss or system error. Run 19's higher mean comes partly from lighter scenes. At equal draws, runs 17–19 are within 1 fps of each other.
+
+## Thanks
+
+This build stands entirely on other people's work. Thank you to:
+
+- **Marvisak** and the [VIctory](https://github.com/Marvisak/VIctory) contributors, for the original compatibility layer.
+- **CNF** and the [larpcity/larp](https://github.com/larpcity/larp) community, with **gamingwithhomie**, for `larp` and its community line.
+- **iceboerg00** and the larp-amd contributors, for the AMD line this fork is built on.
+- **R** and [larp-refined](https://github.com/notpyrodonkey/larp-refined), for the build profile and the ports of #1881, #2673 and #2837.
+- **tyr0nsur** and the [Darner](https://github.com/tyr0nsur/Darner) contributors, including **DexNom**, for DualSense HID, prompts and the first amdxc64 fixes.
+- **snakeed**, for the RX 9000 amdxc64 fix (#1723).
+- Every author of the picks above: hereweareagain12345-afk, SleepyYui, amazedturnip, eaglescoutmaster, AntoanBG3, suicidal, RussianSanta12, SteamEngineAmur, Altroo, Antoan Peychev, vanya890, Logan, BeegSchmooze, turnip, egemego, deebsy, gamingwithhomie, Saurabh Bhoir, yaro, Jeff Mitchell, Avttok, gsucristo, and the authors of larpcity #5401, #5264, #5461 and #5490.
+- **dasidk** ([bandaid](https://github.com/dasidk/bandaid)), for the process switches.
+- **Gimzzy**, for the audio gain and 16-bit interpolation research, and the **Whiplash** researchers.
+- **Belobug** and **Slaktarn700**, for the forks where much of the CPU/GPU investigation above was done.
+- The larp-amd issue #112 tester, who found the pixel-only first-lane fix for green water.
+
+This fork's investigation, ports and testing were done by Gabriel Ramaldes with Claude Code (Anthropic).
+
+---
+
+*Below is the upstream larp-amd README, unchanged.*
+
+---
+
 # larp (Community Enhanced Fork)
 
 A modified version of [VIctory](https://github.com/Marvisak/VIctory), a
