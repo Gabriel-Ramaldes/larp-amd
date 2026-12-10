@@ -643,12 +643,16 @@ fn complete_with_context(
 }
 
 fn complete_call(call: Arc<Call>, block: *mut AsyncBlock, result: HRESULT, required_size: usize) {
-    extern "system" fn complete(block: *mut c_void, _canceled: bool) {
-        let block = block.cast::<AsyncBlock>();
-        // SAFETY: read before the status was published; see below.
-        if let Some(routine) = unsafe { (*block).callback } {
-            routine(block);
-        }
+    /// The block and the callback read from it before the status was
+    /// published (LarpCity #5490): the title may change the block after.
+    struct Completion {
+        block: *mut AsyncBlock,
+        routine: extern "system" fn(*mut AsyncBlock),
+    }
+    extern "system" fn complete(ctx: *mut c_void, _canceled: bool) {
+        // SAFETY: boxed below and run exactly once.
+        let c = unsafe { Box::from_raw(ctx.cast::<Completion>()) };
+        (c.routine)(c.block);
     }
     if result == E_PENDING {
         return;
@@ -657,10 +661,13 @@ fn complete_call(call: Arc<Call>, block: *mut AsyncBlock, result: HRESULT, requi
     if *done {
         return;
     }
-    // Read before publishing: once the status is set, the title may free
-    // the block.
+    // Read and retain before publishing: once the status is set, the title
+    // may free or reuse the block and close its queue handle (LarpCity #5490).
     // SAFETY: a block in flight is valid.
-    let (handle, routine) = unsafe { ((*block).queue, (*block).callback) };
+    let (completion_queue, routine) = unsafe {
+        let routine = (*block).callback;
+        (routine.and_then(|_| queue((*block).queue)), routine)
+    };
     let (status, size) = words(block);
     if result < 0 || required_size == 0 {
         release(block);
@@ -670,9 +677,10 @@ fn complete_call(call: Arc<Call>, block: *mut AsyncBlock, result: HRESULT, requi
     *done = true;
     call.finished.notify_all();
     drop(done);
-    if routine.is_some() {
-        let task = Task::new(block.cast(), complete);
-        match queue(handle) {
+    if let Some(routine) = routine {
+        let ctx = Box::into_raw(Box::new(Completion { block, routine }));
+        let task = Task::new(ctx.cast(), complete);
+        match completion_queue {
             Some(queue) if queue.submit(COMPLETION, 0, task) == S_OK => {}
             _ => task.run(true),
         }
